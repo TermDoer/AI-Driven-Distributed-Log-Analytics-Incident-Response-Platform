@@ -1,0 +1,4 @@
+*__pycache__
+app.log
+Pipfile
+Pipfile.lock

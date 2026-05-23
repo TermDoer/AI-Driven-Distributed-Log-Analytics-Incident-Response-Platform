@@ -1,0 +1,194 @@
+version: "3.9"
+
+services:
+  # =========================
+  # ZOOKEEPER
+  # =========================
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+    ports:
+      - "2181:2181"
+
+    restart: unless-stopped
+
+  # =========================
+  # KAFKA
+  # =========================
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+
+    depends_on:
+      - zookeeper
+
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092
+
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+    restart: unless-stopped
+
+  # =========================
+  # ELASTICSEARCH
+  # =========================
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
+    container_name: elasticsearch
+
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+
+    ports:
+      - "9200:9200"
+
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200 >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+    restart: unless-stopped
+
+  # =========================
+  # FASTAPI
+  # =========================
+
+  fastapi:
+    image: python:3.11-slim
+    container_name: fastapi
+
+    working_dir: /app
+
+    volumes:
+      - ./app:/app
+
+    ports:
+      - "8000:8000"
+
+    depends_on:
+      kafka:
+        condition: service_started
+
+      elasticsearch:
+        condition: service_healthy
+
+      prometheus:
+        condition: service_started
+
+      loki:
+        condition: service_started
+
+    command: >
+      sh -c "
+      pip install --no-cache-dir
+      fastapi
+      uvicorn
+      prometheus-fastapi-instrumentator
+      python-logging-loki
+      elasticsearch
+      kafka-python
+      &&
+      uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+      "
+
+    restart: unless-stopped
+
+  # =========================
+  # PROMETHEUS
+  # =========================
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+
+    ports:
+      - "9090:9090"
+
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+
+    restart: unless-stopped
+
+  # =========================
+  # GRAFANA
+  # =========================
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+
+    ports:
+      - "3000:3000"
+
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+
+    volumes:
+      - grafana-storage:/var/lib/grafana
+
+    depends_on:
+      - prometheus
+      - loki
+
+    restart: unless-stopped
+
+  # =========================
+  # LOKI
+  # =========================
+
+  loki:
+    image: grafana/loki:latest
+    container_name: loki
+
+    ports:
+      - "3100:3100"
+
+    command: -config.file=/etc/loki/local-config.yaml
+
+    volumes:
+      - ./loki/local-config.yaml:/etc/loki/local-config.yaml
+      - loki-data:/loki
+
+    restart: unless-stopped
+
+# =========================
+# VOLUMES
+# =========================
+
+volumes:
+  grafana-storage:
+  elasticsearch-data:
+  loki-data:
