@@ -35,7 +35,7 @@ async def send_log(line, path):
         producer = await get_producer()
         event = {
             "timestamp": datetime.utcnow().isoformat(),
-            "level": line.strip()[:4],
+            "level": line.strip().split(":")[0],
             "source": "file",
             "path": path,
             "message": line.strip()

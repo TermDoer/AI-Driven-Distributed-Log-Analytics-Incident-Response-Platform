@@ -4,7 +4,7 @@ from aiokafka import AIOKafkaConsumer
 from elasticsearch import AsyncElasticsearch
 from elasticsearch.helpers import async_bulk
 from prometheus_fastapi_instrumentator import Instrumentator
-from collectors.file_collector import tail_file
+from app.collectors.file_collector import tail_file
 
 app = FastAPI()
 Instrumentator().instrument(app).expose(app)
@@ -33,7 +33,7 @@ async def kafka_listener():
                     "_source": msg.value.decode()
                 })
 
-                if len(messages) >= 10:
+                if len(messages) >= 1:
                     await async_bulk(es, messages)
                     messages.clear()
 
@@ -84,12 +84,6 @@ async def root():
 @app.get("/logs")
 async def get_logs(level: str = None):
     async with lock:
-        #     return {
-        #         "ok": True,
-        #         "number": number,
-        #         "count": len(messages),
-        #         "logs": list(messages[::-1][:number][::-1])
-        #     }
         query = {"match_all": {}}
 
         if level:
@@ -137,7 +131,7 @@ async def get_logs_range(
 
 
 @app.get("/search")
-async def search_logs(q: str = ""):
+async def search_logs(q: str = "", limit: int = 0):
     query = {
         "multi_match": {
             "query": q,
@@ -150,7 +144,8 @@ async def search_logs(q: str = ""):
 
     response = await es.search(
         index="application-logs",
-        query=query
+        query=query,
+        size=limit
     )
 
     return [

@@ -1,10 +1,6 @@
 version: "3.9"
 
 services:
-  # =========================
-  # ZOOKEEPER
-  # =========================
-
   zookeeper:
     image: confluentinc/cp-zookeeper:7.5.0
     container_name: zookeeper
@@ -18,9 +14,8 @@ services:
 
     restart: unless-stopped
 
-  # =========================
-  # KAFKA
-  # =========================
+    networks:
+      - monitoring
 
   kafka:
     image: confluentinc/cp-kafka:7.5.0
@@ -36,24 +31,18 @@ services:
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
-
       KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092
-
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
-
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
-
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
 
     restart: unless-stopped
 
-  # =========================
-  # ELASTICSEARCH
-  # =========================
+    networks:
+      - monitoring
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
@@ -78,9 +67,8 @@ services:
 
     restart: unless-stopped
 
-  # =========================
-  # FASTAPI
-  # =========================
+    networks:
+      - monitoring
 
   fastapi:
     image: python:3.11-slim
@@ -89,7 +77,7 @@ services:
     working_dir: /app
 
     volumes:
-      - ./app:/app
+      - ./app:/app/app
 
     ports:
       - "8000:8000"
@@ -101,30 +89,16 @@ services:
       elasticsearch:
         condition: service_healthy
 
-      prometheus:
-        condition: service_started
-
-      loki:
-        condition: service_started
-
     command: >
       sh -c "
-      pip install --no-cache-dir
-      fastapi
-      uvicorn
-      prometheus-fastapi-instrumentator
-      python-logging-loki
-      elasticsearch
-      kafka-python
-      &&
-      uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+      pip install --no-cache-dir fastapi uvicorn prometheus-fastapi-instrumentator python-logging-loki elasticsearch kafka-python &&
+      uvicorn app.app:app --host 0.0.0.0 --port 8000
       "
 
     restart: unless-stopped
 
-  # =========================
-  # PROMETHEUS
-  # =========================
+    networks:
+      - monitoring
 
   prometheus:
     image: prom/prometheus:latest
@@ -134,40 +108,15 @@ services:
       - "9090:9090"
 
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./app/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
 
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
 
     restart: unless-stopped
 
-  # =========================
-  # GRAFANA
-  # =========================
-
-  grafana:
-    image: grafana/grafana:latest
-    container_name: grafana
-
-    ports:
-      - "3000:3000"
-
-    environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
-
-    volumes:
-      - grafana-storage:/var/lib/grafana
-
-    depends_on:
-      - prometheus
-      - loki
-
-    restart: unless-stopped
-
-  # =========================
-  # LOKI
-  # =========================
+    networks:
+      - monitoring
 
   loki:
     image: grafana/loki:latest
@@ -179,16 +128,44 @@ services:
     command: -config.file=/etc/loki/local-config.yaml
 
     volumes:
-      - ./loki/local-config.yaml:/etc/loki/local-config.yaml
+      - ./app/loki/local-config.yaml:/etc/loki/local-config.yaml
       - loki-data:/loki
 
     restart: unless-stopped
 
-# =========================
-# VOLUMES
-# =========================
+    networks:
+      - monitoring
+
+  streamlit:
+    image: python:3.11-slim
+    container_name: streamlit
+
+    working_dir: /app
+
+    volumes:
+      - ./dashboard:/app/dashboard
+
+    ports:
+      - "8501:8501"
+
+    depends_on:
+      - fastapi
+
+    command: >
+      sh -c "
+      pip install --no-cache-dir streamlit-autorefresh streamlit requests pandas plotly &&
+      streamlit run dashboard.py --server.address 0.0.0.0
+      "
+
+    restart: unless-stopped
+
+    networks:
+      - monitoring
 
 volumes:
-  grafana-storage:
   elasticsearch-data:
   loki-data:
+  grafana-storage:
+
+networks:
+  monitoring:
